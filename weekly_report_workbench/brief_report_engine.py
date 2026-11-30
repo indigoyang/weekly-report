@@ -305,6 +305,14 @@ def generate_monday_friday_brief(
     web_reg, web_orders, web_google, web_bing, warnings = prepare_data(
         web_reg, web_orders, web_google, web_bing
     )
+    hk_tw_campaigns = {
+        "YM-CN-Pmax-CT-1020",
+        "YM-CN-search-CV-tail-0907homepage系列",
+    }
+    web_google = web_google.loc[
+        web_google["地区"].ne("港澳台")
+        | web_google["广告系列"].astype("string").str.strip().isin(hk_tw_campaigns)
+    ]
     non_subscription_orders = web_orders[
         ~web_orders["末次来源类型"].fillna("").astype(str).str.upper().eq("AUTO_RENEWAL")
     ].copy()
