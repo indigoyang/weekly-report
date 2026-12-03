@@ -376,7 +376,7 @@ def get_all_metrics(connection, dates):
         metrics[f'付费量移动端_{label}'] = result[1] or 0 if result else 0
 
     # ===== 7. 新用户末次归因营收/订单量分端 =====
-    # 与上方子渠道新用户收入保持一致：订单日期口径、注册转化周期=0、排除 Auto_Renewal。
+    # 新用户按订单日期及注册转化周期为 0 统计。
     for label, s, e in periods:
         result = execute_query(connection, f"""
             SELECT
@@ -392,7 +392,6 @@ def get_all_metrics(connection, dates):
                   AND 注册转化周期 = 0
                   AND (支付端口 LIKE '%pc%' OR 支付端口 LIKE '%移动%' OR 支付端口 LIKE '%其他%')
             ) AS attributed_orders
-            WHERE 收入归因 <> 'Auto_Renewal'
         """, (s, e))
         metrics[f'营收PC端_{label}'] = float(result[0] or 0) if result else 0
         metrics[f'营收移动端_{label}'] = float(result[1] or 0) if result else 0
@@ -487,7 +486,7 @@ def get_all_metrics(connection, dates):
             metrics[f'新老除订阅_{channel}营收_{label}'] = float(all_user_result[index] or 0) if all_user_result else 0
 
     # ===== 9. 新用户末次归因营收（按英语/繁中/其他分组）=====
-    # 与上方新用户总收入口径一致：注册转化周期=0，按末次归因，不计 Auto_Renewal。
+    # 地区新用户收入按注册转化周期为 0 统计。
     for label, s, e in periods:
         result = execute_query(connection, f"""
             SELECT
@@ -503,7 +502,6 @@ def get_all_metrics(connection, dates):
                   AND 注册转化周期 = 0
                   AND (支付端口 LIKE '%pc%' OR 支付端口 LIKE '%移动%' OR 支付端口 LIKE '%其他%')
             ) AS attributed_orders
-            WHERE 收入归因 <> 'Auto_Renewal'
         """, (s, e))
         metrics[f'地区营收_英语_{label}'] = float(result[0] or 0) if result else 0
         metrics[f'地区营收_繁中_{label}'] = float(result[1] or 0) if result else 0
