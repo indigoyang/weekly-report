@@ -73,19 +73,7 @@ def _apply_field_mappings(reg, orders, google, bing):
 
 
 def _new_user_mask(frame):
-    config = ACTIVE_RULES.get("new_user", {})
-    field = config.get("field", "注册转化周期")
-    if field not in frame.columns:
-        # 如果填写的是上传文件原字段名，反查映射后的标准字段。
-        for canonical, source in ACTIVE_RULES.get("fields", {}).get("orders", {}).items():
-            if source == field and canonical in frame.columns:
-                field = canonical
-                break
-    if field not in frame.columns:
-        raise ValueError(f"新用户判断字段不存在：{field}")
-    value = config.get("value", 0)
-    if isinstance(value, (int, float)):
-        return pd.to_numeric(frame[field], errors="coerce").eq(float(value))
+    return pd.to_numeric(frame["注册转化周期"], errors="coerce").eq(0)
     return frame[field].fillna("").astype(str).str.strip().eq(str(value).strip())
 
 
@@ -288,7 +276,6 @@ def _all_metrics(reg, orders, google, bing, dates, inputs):
         o = orders[_between(orders["订单生成时间"], start, end) & orders["__web"]]
         registered_o = orders[_between(orders["用户注册时间"], start, end) & orders["__web"]]
         new = o[_new_user_mask(o)]
-        new_non_sub = new[new["收入归因"].ne("Auto_Renewal")]
         non_sub = o[o["收入归因"].ne("Auto_Renewal")]
         sub = o[o["收入归因"].eq("Auto_Renewal")]
         pc_o = o["支付端口"].fillna("").astype(str).str.contains("pc|其他", case=False, regex=True)
@@ -297,12 +284,12 @@ def _all_metrics(reg, orders, google, bing, dates, inputs):
         h5_r = r["注册端口"].fillna("").astype(str).str.contains("移动")
         m[f"新增注册_{label}"] = len(r); m[f"付费量_{label}"] = len(o)
         m[f"注册PC端_{label}"] = int(pc_r.sum()); m[f"注册移动端_{label}"] = int(h5_r.sum())
-        m[f"新用户付费量PC端_{label}"] = int(new_non_sub["支付端口"].fillna("").astype(str).str.contains("pc|其他", case=False, regex=True).sum())
-        m[f"新用户付费量移动端_{label}"] = int(new_non_sub["支付端口"].fillna("").astype(str).str.contains("移动").sum())
-        for prefix, frame in [("营收", new_non_sub), ("除订阅营收", non_sub), ("订阅营收", sub)]:
+        m[f"新用户付费量PC端_{label}"] = int(new["支付端口"].fillna("").astype(str).str.contains("pc|其他", case=False, regex=True).sum())
+        m[f"新用户付费量移动端_{label}"] = int(new["支付端口"].fillna("").astype(str).str.contains("移动").sum())
+        for prefix, frame in [("营收", new), ("除订阅营收", non_sub), ("订阅营收", sub)]:
             m[f"{prefix}PC端_{label}"] = float(frame.loc[frame["支付端口"].fillna("").astype(str).str.contains("pc|其他", case=False, regex=True), "订单金额"].sum())
             m[f"{prefix}移动端_{label}"] = float(frame.loc[frame["支付端口"].fillna("").astype(str).str.contains("移动"), "订单金额"].sum())
-        m[f"总营收_{label}"] = float(new_non_sub["订单金额"].sum())
+        m[f"总营收_{label}"] = float(new["订单金额"].sum())
         m[f"除订阅总营收_{label}"] = float(non_sub["订单金额"].sum())
         m[f"含订阅总营收_{label}"] = float(o["订单金额"].sum())
         d0 = registered_o[_new_user_mask(registered_o)]
@@ -315,7 +302,7 @@ def _all_metrics(reg, orders, google, bing, dates, inputs):
         m[f"归因总营收_{label}"] = float(new["订单金额"].sum())
         north_america = set(ACTIVE_RULES.get("regions", {}).get("north_america", ["美国", "加拿大"]))
         for name, countries in [("英语", ENGLISH), ("繁中", TRADITIONAL), ("北美", north_america), ("印度", {"印度"})]:
-            m[f"地区营收_{name}_{label}"] = float(new_non_sub.loc[new_non_sub["国家"].isin(countries), "订单金额"].sum())
+            m[f"地区营收_{name}_{label}"] = float(new.loc[new["国家"].isin(countries), "订单金额"].sum())
             m[f"新老除订阅地区_{name}_{label}"] = float(non_sub.loc[non_sub["国家"].isin(countries), "订单金额"].sum())
             m[f"订阅地区_{name}_{label}"] = float(sub.loc[sub["国家"].isin(countries), "订单金额"].sum())
         m[f"地区营收_其他地区_{label}"] = m[f"总营收_{label}"]-m[f"地区营收_英语_{label}"]-m[f"地区营收_繁中_{label}"]
@@ -950,8 +937,7 @@ def generate_v3_reports(reg, orders, google, bing, mobile, start, end, inputs, t
         )
         web_summary[label] = {
             # APP&WEB总表应与Web周报展示的“新用户总收入”保持一致：
-            # 注册转化周期=0，并按收入归因排除 Auto_Renewal。
-            # D0营收按注册日期汇总且包含 Auto_Renewal，不能用于两端合计。
+            # 按订单生成日期汇总注册转化周期为 0 的营收。
             "new_user_revenue": float(all_metrics[f"总营收_{label}"]),
             "all_user_non_subscription_revenue": float(all_metrics[f"除订阅总营收_{label}"]),
             "all_user_revenue": float(all_metrics[f"含订阅总营收_{label}"]),

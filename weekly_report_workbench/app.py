@@ -1346,12 +1346,7 @@ with main_col:
                 )
 
         with field_tabs[1]:
-            new_user_field = st.text_input(
-                "新用户判断字段", rules.get("new_user", {}).get("field", "注册转化周期")
-            )
-            new_user_value = st.number_input(
-                "新用户判断值", value=float(rules.get("new_user", {}).get("value", 0)), step=1.0
-            )
+            st.caption("新用户统计口径：注册转化周期 = 0。")
             subscription_values = st.text_input(
                 "续费对应的末次来源类型（多个用逗号隔开）",
                 csv_text(rules.get("subscription", {}).get("source_values", ["AUTO_RENEWAL"])),
@@ -1397,7 +1392,7 @@ with main_col:
                     if str(row.get("系统标准字段", "")).strip()
                     and str(row.get("上传文件字段", "")).strip()
                 }
-            updated["new_user"] = {"field": new_user_field.strip(), "value": new_user_value}
+            updated["new_user"] = {"field": "注册转化周期", "value": 0}
             updated["subscription"] = {"source_values": csv_values(subscription_values)}
             updated["channels"] = {
                 "cooperation_priority": [
