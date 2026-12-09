@@ -3,13 +3,6 @@ from copy import deepcopy
 from pathlib import Path
 from io import BytesIO
 from html import escape
-from hashlib import sha256
-import json
-import subprocess
-from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
-
-import requests
 
 import streamlit as st
 import pandas as pd
@@ -34,75 +27,6 @@ from target_store import (
 )
 from rule_store import load_rules, save_rules, validate_rules
 from workspace_cache import initialize_workspace, save_workspace
-
-
-def send_brief_to_dingtalk(filename, content):
-    try:
-        config = st.secrets["dingtalk_brief"]
-        folder = config["folder_url"]
-        webhook = config["webhook_url"]
-        keyword = config["keyword"]
-        cli = config.get("cli_path", "dws")
-    except (KeyError, FileNotFoundError):
-        st.error("请先在工作台 Secrets 配置钉钉文件夹、流程 Webhook 和触发关键词。")
-        return
-
-    endpoint = urlsplit(webhook)
-    if endpoint.scheme != "https" or not endpoint.hostname or not keyword.strip():
-        st.error("请检查钉钉 Webhook 地址和触发关键词。")
-        return
-
-    report_key = sha256(content).hexdigest()
-    deliveries = st.session_state.setdefault("dingtalk_brief_deliveries", {})
-    delivery = deliveries.setdefault(report_key, {})
-    if delivery.get("accepted"):
-        st.info("这份简报的钉钉发送流程已提交。")
-        return
-
-    if "url" not in delivery:
-        try:
-            with TemporaryDirectory() as temp_dir:
-                Path(temp_dir, filename).write_bytes(content)
-                result = subprocess.run(
-                    [cli, "sheet", "import", "create", "--file", filename,
-                     "--folder-token", folder, "--format", "json"],
-                    cwd=temp_dir, capture_output=True, text=True, check=True, timeout=120,
-                )
-            imported = json.loads(result.stdout)
-            document_url = imported.get("documentUrl", "")
-            document = urlsplit(document_url)
-            if (not imported.get("success") or document.scheme != "https"
-                    or document.hostname != "alidocs.dingtalk.com"):
-                raise ValueError("钉钉未返回在线表格链接")
-        except FileNotFoundError:
-            st.error("工作台服务器未安装钉钉 Workspace CLI，或 cli_path 配置不正确。")
-            return
-        except (subprocess.SubprocessError, OSError, ValueError):
-            st.error("导入钉钉在线表格失败。请检查服务器上的 CLI 授权和目标文件夹权限。")
-            return
-        delivery["url"] = document_url
-
-    st.link_button("打开钉钉在线表格", delivery["url"])
-    try:
-        response = requests.post(
-            webhook,
-            json={"keyword": keyword, "report_name": filename, "report_url": delivery["url"]},
-            timeout=15, allow_redirects=False,
-        )
-        if not response.ok or response.is_redirect:
-            st.error("在线表格已创建，钉钉流程未接受请求。请核对 Webhook 后重试。")
-            return
-        result = response.json()
-        if (not isinstance(result, dict) or result.get("success") is False
-                or result.get("errcode", 0) not in (0, "0")):
-            st.error("在线表格已创建。请在钉钉流程的执行记录中核对发送结果。")
-            return
-    except (requests.RequestException, ValueError):
-        st.warning("在线表格已创建，群消息状态未确认。请先查看钉钉执行记录。")
-        return
-
-    delivery["accepted"] = True
-    st.success("钉钉流程已收到请求。群消息结果可在流程执行记录中查看。")
 
 
 st.set_page_config(page_title="数据自动化", page_icon="A", layout="wide", initial_sidebar_state="expanded")
@@ -550,6 +474,7 @@ if active_port == "brief":
         brief_web_google_files = st.session_state.get("shared_web_google_files", [])
         brief_web_bing_files = st.session_state.get("shared_web_bing_files", [])
         brief_app_google_files = st.session_state.get("shared_app_google_files", [])
+        brief_asa_files = st.session_state.get("shared_app_asa_files", [])
         brief_appsflyer_files = st.session_state.get("shared_app_appsflyer_files", [])
         brief_google_ready = google_ads_configured(st.secrets)
         brief_bing_ready = bing_ads_configured(st.secrets)
@@ -562,6 +487,7 @@ if active_port == "brief":
             {"数据": "Web Google", "状态": "✓ API" if brief_web_google_api else ("✓ 文件" if brief_web_google_files else "缺失")},
             {"数据": "Web Bing", "状态": "✓ API" if brief_web_bing_api else ("✓ 文件" if brief_web_bing_files else "缺失")},
             {"数据": "App Google", "状态": "✓ API" if brief_app_google_api else ("✓ 文件" if brief_app_google_files else "缺失")},
+            {"数据": "App ASA 消耗", "状态": "✓ 已就绪" if brief_asa_files else "缺失"},
             {"数据": "AppsFlyer营收", "状态": "✓ 已就绪" if brief_appsflyer_files else "缺失"},
             {"数据": "Google前台ROI", "状态": "✓ API转化价值÷费用" if brief_google_ready else "需手动文件包含转化价值"},
         ])
@@ -582,7 +508,7 @@ if active_port == "brief":
         brief_web_google_api or brief_web_google_files,
         brief_web_bing_api or brief_web_bing_files,
         brief_app_google_api or brief_app_google_files,
-        brief_appsflyer_files, brief_periods_valid,
+        brief_asa_files, brief_appsflyer_files, brief_periods_valid,
     ))
     with brief_side:
         st.markdown(
@@ -595,6 +521,8 @@ if active_port == "brief":
         )
         if not brief_periods_valid:
             st.error("本期和对比期需要保持相同天数。")
+        if not brief_asa_files:
+            st.info("请在「上传与数据连接」上传覆盖本期和对比期的 ASA 消耗。")
         brief_generate = st.button(
             "✦ 生成周一/周五数据简报",
             type="primary", disabled=not brief_ready,
@@ -612,6 +540,7 @@ if active_port == "brief":
                     brief_web_google = fetch_google_costs(st.secrets, "web", query_start, query_end) if brief_web_google_api else read_uploads(brief_web_google_files)
                     brief_web_bing = fetch_bing_costs(st.secrets, query_start, query_end) if brief_web_bing_api else read_uploads(brief_web_bing_files)
                     brief_app_google = fetch_google_costs(st.secrets, "app", query_start, query_end) if brief_app_google_api else read_app_uploads(brief_app_google_files, "google")
+                    brief_asa = read_app_uploads(brief_asa_files, "asa")
                     brief_appsflyer = read_app_uploads(brief_appsflyer_files, "appsflyer")
                     brief_google_campaign = (
                         fetch_google_campaign_performance(st.secrets, "web", brief_current_start, brief_current_end)
@@ -619,7 +548,7 @@ if active_port == "brief":
                     )
                     filename, content, warnings = generate_monday_friday_brief(
                         brief_reg, brief_orders, brief_web_google, brief_web_bing,
-                        brief_app_google, brief_appsflyer, brief_google_campaign,
+                        brief_app_google, brief_asa, brief_appsflyer, brief_google_campaign,
                         brief_current_start, brief_current_end,
                         brief_previous_start, brief_previous_end,
                     )
@@ -646,9 +575,6 @@ if active_port == "brief":
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary", use_container_width=True, key="download_brief_report",
             )
-            if st.button("发送到钉钉", use_container_width=True, key="send_brief_to_dingtalk"):
-                with st.spinner("正在导入在线表格并提交钉钉发送流程…"):
-                    send_brief_to_dingtalk(filename, content)
     st.stop()
 
 if active_port == "ugc":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -58,17 +59,38 @@ def _metric_value(frame: pd.DataFrame, all_channel: pd.DataFrame, region: str, k
     return float(frame.at[region, key])
 
 
+def _write_centered_change(ws, row):
+    cell = ws.cell(row, 4, f"=IFERROR((B{row}-C{row})/C{row},0)")
+    alignment = copy(cell.alignment)
+    alignment.horizontal = "center"
+    cell.alignment = alignment
+    return cell
+
+
 def _write_web_template_sheet(ws, current, previous, all_current, all_previous):
+    ratio_inputs = {
+        "注册单价": ("消耗", "新增注册"),
+        "__new_aov": ("新用户营收", "新用户订单量"),
+        "注册付费率": ("付费量", "新增注册"),
+        "新用户注册付费率": ("新用户订单量", "新增注册"),
+        "ROI": ("营收", "消耗"),
+        "新用户ROI": ("新用户营收", "消耗"),
+    }
+    for col, label in (("F", "本期全渠道新用户营收"), ("G", "对比期全渠道新用户营收")):
+        ws[f"{col}1"] = label
+        ws.column_dimensions[col].hidden = True
     for row in range(1, ws.max_row + 1):
         section = ws.cell(row, 1).value
         if not isinstance(section, str) or not section.startswith("SEM-"):
             continue
         region = section.removeprefix("SEM-").strip()
+        metric_rows = {}
         next_row = row + 1
         while next_row <= ws.max_row and ws.cell(next_row, 1).value:
             label = str(ws.cell(next_row, 1).value).strip()
             key = WEB_TEMPLATE_METRICS.get(label)
             if key:
+                metric_rows[key] = next_row
                 now = _metric_value(current, all_current, region, key)
                 before = _metric_value(previous, all_previous, region, key)
                 if key == "注册单价":
@@ -83,13 +105,27 @@ def _write_web_template_sheet(ws, current, previous, all_current, all_previous):
                     number_format = "#,##0"
                 ws.cell(next_row, 2, now).number_format = number_format
                 ws.cell(next_row, 3, before).number_format = number_format
-                ws.cell(next_row, 4, safe_div(now - before, before) if before else 0.0).number_format = "0%"
+                _write_centered_change(ws, next_row).number_format = "0%"
             next_row += 1
 
+        for col, source_col, source in (("B", "F", all_current), ("C", "G", all_previous)):
+            for key, (numerator, denominator) in ratio_inputs.items():
+                if {key, numerator, denominator} <= metric_rows.keys():
+                    ws[f"{col}{metric_rows[key]}"] = (
+                        f"=IFERROR({col}{metric_rows[numerator]}/{col}{metric_rows[denominator]},0)"
+                    )
+            if {"__all_channel_new_roi", "消耗"} <= metric_rows.keys():
+                roi_row = metric_rows["__all_channel_new_roi"]
+                ws[f"{source_col}{roi_row}"] = (
+                    float(source.at[region, "新用户营收"]) if region in source.index else 0
+                )
+                ws[f"{col}{roi_row}"] = f"=IFERROR({source_col}{roi_row}/{col}{metric_rows['消耗']},0)"
 
-def _app_template_values(google, appsflyer, start: date, end: date) -> dict[str, float]:
+
+def _app_template_values(google, asa, appsflyer, start: date, end: date) -> dict[str, float]:
     paid_sources = set(APPSFLYER_BUY_CHANNELS)
     google_cost = _sum_cost(google, start, end)
+    asa_cost = _sum_cost(asa, start, end)
     paid_revenue = _sum_appsflyer_revenue(appsflyer, start, end, media_sources=paid_sources)
     natural_revenue = _sum_appsflyer_revenue(
         appsflyer, start, end, media_sources=APPSFLYER_NATURAL_CHANNELS
@@ -103,45 +139,50 @@ def _app_template_values(google, appsflyer, start: date, end: date) -> dict[str,
     values = {
         "APP投放收入": paid_revenue,
         "APP自然量收入": natural_revenue,
-        "总计": paid_revenue + natural_revenue,
-        "APP—投放新用户ROI（D7）": safe_div(paid_revenue, google_cost),
-        "Google—新用户 ROI（D7）": safe_div(google_revenue, google_cost),
-        "ASA—新用户ROI": 0.0,
-        "APP投放总收入（D7）": paid_revenue,
+        "Google消耗": google_cost,
+        "ASA消耗": asa_cost,
         "Google收入（D7）": google_revenue,
         "ASA收入（D7）": asa_revenue,
     }
-    region_revenue_total = 0.0
     for region in REGIONS:
         revenue = _sum_appsflyer_revenue(
             appsflyer, start, end,
             media_sources=paid_sources,
             country=APPSFLYER_REGION_COUNTRIES[region],
         )
-        region_revenue_total += revenue
         values[f"地区收入_{region}"] = revenue
-        values[f"地区ROI_{region}"] = safe_div(revenue, _sum_cost(google, start, end, region))
-    values["地区收入_其他"] = paid_revenue - region_revenue_total
+        region_cost = _sum_cost(google, start, end, region) + _sum_cost(asa, start, end, region)
+        values[f"地区消耗_{region}"] = region_cost
     return values
 
 
-def _write_app_template_sheet(ws, google, appsflyer, current_range, previous_range):
-    current = _app_template_values(google, appsflyer, *current_range)
-    previous = _app_template_values(google, appsflyer, *previous_range)
+def _write_app_template_sheet(ws, google, asa, appsflyer, current_range, previous_range):
+    current = _app_template_values(google, asa, appsflyer, *current_range)
+    previous = _app_template_values(google, asa, appsflyer, *previous_range)
     row_keys = {
-        2: "APP投放收入", 3: "APP自然量收入", 4: "总计",
-        9: "APP—投放新用户ROI（D7）", 10: "Google—新用户 ROI（D7）",
-        11: "ASA—新用户ROI", 12: "APP投放总收入（D7）",
-        13: "Google收入（D7）", 14: "ASA收入（D7）",
-        16: "地区收入_印度", 17: "地区收入_印度尼西亚", 18: "地区收入_台湾",
-        19: "地区收入_韩国", 20: "地区收入_其他", 22: "地区ROI_印度",
-        23: "地区ROI_印度尼西亚", 24: "地区ROI_台湾", 25: "地区ROI_韩国",
+        2: "APP投放收入", 3: "APP自然量收入", 13: "Google收入（D7）", 14: "ASA收入（D7）",
+        16: "地区收入_印度", 17: "地区收入_印度尼西亚", 18: "地区收入_台湾", 19: "地区收入_韩国",
     }
-    for row, key in row_keys.items():
-        now, before = current[key], previous[key]
-        ws.cell(row, 2, now)
-        ws.cell(row, 3, before)
-        ws.cell(row, 4, safe_div(now - before, before) if before else 0.0)
+    formulas = {
+        4: "SUM({col}2:{col}3)", 9: "IFERROR({col}12/SUM({cost}10:{cost}11),0)",
+        10: "IFERROR({col}13/{cost}10,0)", 11: "IFERROR({col}14/{cost}11,0)", 12: "{col}2",
+        20: "{col}12-SUM({col}16:{col}19)",
+        **{row: f"IFERROR({{col}}{row-6}/{{cost}}{row},0)" for row in range(22, 26)},
+    }
+    cost_rows = {10: "Google消耗", 11: "ASA消耗"}
+    for row, region in enumerate(("印度", "印度尼西亚", "台湾", "韩国"), 22):
+        cost_rows[row] = f"地区消耗_{region}"
+    for col, cost, values in (("B", "F", current), ("C", "G", previous)):
+        ws.column_dimensions[cost].hidden = True
+        ws[f"{cost}8"] = "本期消耗" if col == "B" else "对比期消耗"
+        for row, key in cost_rows.items():
+            ws[f"{cost}{row}"] = values[key]
+        for row, key in row_keys.items():
+            ws[f"{col}{row}"] = values[key]
+        for row, formula in formulas.items():
+            ws[f"{col}{row}"] = "=" + formula.format(col=col, cost=cost)
+    for row in row_keys.keys() | formulas.keys():
+        _write_centered_change(ws, row)
 
 
 def _first_column(frame: pd.DataFrame, candidates: tuple[str, ...]) -> str | None:
@@ -233,8 +274,7 @@ def _campaign_backend_rows(
             "后台订单量": int(order_mask.sum()),
             "消耗": spend,
             "后台营收": revenue,
-            "后台ROI": safe_div(revenue, spend),
-            "Google前台ROI": safe_div(conversion_value, spend),
+            "前台转化价值": conversion_value,
             "广告单元": "、".join(sorted(ad_groups)),
         })
     return rows, reg_source, order_source
@@ -272,6 +312,7 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
     )
     headers = ["广告系列", "后台注册", "后台订单量", "消耗", "后台营收", "后台ROI", "Google前台ROI", "广告单元"]
     source_fields = (None, None)
+    ws.column_dimensions["I"].hidden = True
     for header_row, last_row, label, new_only, performance, platform in sections:
         first_row = header_row + 1
         mappings = _template_campaign_mappings(ws, first_row, last_row)
@@ -283,17 +324,22 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
         ws.cell(header_row, 8, "末次落地页关键词")
         ws.cell(header_row, 7, f"{platform}前台ROI")
         for row, values in zip(range(first_row, last_row + 1), rows):
-            for column, key in enumerate(headers[1:7], 2):
+            for column, key in enumerate(headers[1:5], 2):
                 ws.cell(row, column, values[key])
             ws.cell(row, 5).number_format = '"$"#,##0.00'
-            if platform == "Bing":
+            ws.cell(row, 6, f"=IFERROR(E{row}/D{row},0)")
+            if platform == "Google":
+                ws.cell(header_row, 9, "Google前台转化价值")
+                ws.cell(row, 9, values["前台转化价值"])
+                ws.cell(row, 7, f"=IFERROR(I{row}/D{row},0)")
+            else:
                 ws.cell(row, 7).value = None
     return source_fields
 
 
 def generate_monday_friday_brief(
     web_reg, web_orders, web_google, web_bing,
-    app_google, app_appsflyer, web_google_campaign,
+    app_google, app_asa, app_appsflyer, web_google_campaign,
     current_start: date, current_end: date,
     previous_start: date, previous_end: date,
 ):
@@ -333,10 +379,10 @@ def generate_monday_friday_brief(
         Period("对比期", previous_start, previous_end), "全渠道",
     )
 
-    app_google, _, _, app_warnings = prepare_app_costs(
+    app_google, _, app_asa, app_warnings = prepare_app_costs(
         app_google,
         pd.DataFrame(columns=["date", "region", "cost"]),
-        pd.DataFrame(columns=["date", "region", "cost"]),
+        app_asa,
     )
     app_appsflyer, revenue_warnings = prepare_appsflyer_revenue(app_appsflyer)
     warnings.extend(app_warnings)
@@ -350,7 +396,7 @@ def generate_monday_friday_brief(
         workbook["Web-分地区"], current, previous, all_current, all_previous
     )
     _write_app_template_sheet(
-        workbook["App-SEM"], app_google, app_appsflyer,
+        workbook["App-SEM"], app_google, app_asa, app_appsflyer,
         (current_start, current_end), (previous_start, previous_end),
     )
     reg_source, order_source = _write_front_back_roi_sheet(
