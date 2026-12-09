@@ -1286,7 +1286,7 @@ with main_col:
                 "natural_source": clean(edited_natural),
             }
             try:
-                save_targets(all_targets, st.secrets)
+                save_targets(all_targets, st.secrets, month_key=month_key)
                 st.success(f"{month_key}目标已保存，之后会默认使用。")
             except Exception as exc:
                 st.error(str(exc))

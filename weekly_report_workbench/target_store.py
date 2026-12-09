@@ -208,12 +208,8 @@ def github_settings(secrets) -> dict:
     }
 
 
-def save_targets(targets: dict, secrets) -> None:
+def save_targets(targets: dict, secrets, *, month_key: str) -> None:
     """保存到当前运行目录，并提交到 GitHub，供所有用户长期共用。"""
-    LOCAL_TARGET_FILE.parent.mkdir(parents=True, exist_ok=True)
-    content = json.dumps(targets, ensure_ascii=False, indent=2) + "\n"
-    LOCAL_TARGET_FILE.write_text(content, encoding="utf-8")
-
     settings = github_settings(secrets)
     if not settings["token"]:
         raise ValueError("尚未在 Streamlit Secrets 中配置 GitHub Token。")
@@ -229,30 +225,42 @@ def save_targets(targets: dict, secrets) -> None:
         "User-Agent": "aippt-weekly-report",
     }
 
-    sha = None
-    try:
-        with urlopen(Request(f"{api}?ref={settings['branch']}", headers=headers), timeout=20) as r:
-            sha = json.loads(r.read().decode("utf-8")).get("sha")
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise RuntimeError(f"读取 GitHub 目标文件失败：HTTP {exc.code}") from exc
-
-    payload = {
-        "message": "更新月度周报目标",
-        "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
-        "branch": settings["branch"],
-    }
-    if sha:
-        payload["sha"] = sha
-    request = Request(
-        api,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={**headers, "Content-Type": "application/json"},
-        method="PUT",
-    )
-    try:
-        with urlopen(request, timeout=30):
-            pass
-    except HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="ignore")
-        raise RuntimeError(f"保存目标到 GitHub 失败：HTTP {exc.code} {detail}") from exc
+    for attempt in range(3):
+        try:
+            request = Request(
+                f"{api}?ref={settings['branch']}",
+                headers={**headers, "Cache-Control": "no-cache"},
+            )
+            with urlopen(request, timeout=20) as response:
+                remote = json.load(response)
+            sha = remote["sha"]
+            latest = json.loads(base64.b64decode(remote["content"]))
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise RuntimeError(f"读取 GitHub 目标文件失败：HTTP {exc.code}") from exc
+            sha, latest = None, {}
+        latest[month_key] = targets[month_key]
+        content = json.dumps(latest, ensure_ascii=False, indent=2) + "\n"
+        payload = {
+            "message": "更新月度周报目标",
+            "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+            "branch": settings["branch"],
+        }
+        if sha:
+            payload["sha"] = sha
+        request = Request(
+            api, data=json.dumps(payload).encode("utf-8"),
+            headers={**headers, "Content-Type": "application/json"}, method="PUT",
+        )
+        try:
+            with urlopen(request, timeout=30):
+                pass
+        except HTTPError as exc:
+            if exc.code == 409 and attempt < 2:
+                continue
+            if exc.code == 409:
+                raise RuntimeError("月度目标仍有并发更新，请再点击一次保存。") from exc
+            raise RuntimeError(f"保存目标到 GitHub 失败：HTTP {exc.code}") from exc
+        LOCAL_TARGET_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LOCAL_TARGET_FILE.write_text(content, encoding="utf-8")
+        return
