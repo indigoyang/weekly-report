@@ -473,6 +473,16 @@ def _natural_report(dates, metrics, monthly_targets):
     # A1:G17 的正式报表区域，避免打开 Excel 时四周出现大片蓝底。
     if ws.max_row > 17:
         ws.delete_rows(18, ws.max_row - 17)
+    # Clear the template's wide notes column and mark the report boundary explicitly.
+    ws.column_dimensions.pop("H", None)
+    ws.sheet_view.showGridLines = False
+    white_fill = PatternFill("solid", fgColor="FFFFFF")
+    for row in range(1, 19):
+        ws.cell(row, 8).fill = white_fill
+        ws.cell(row, 8).border = Border()
+    for column in range(1, 8):
+        ws.cell(18, column).fill = white_fill
+        ws.cell(18, column).border = Border()
     ws.print_area = "A1:G17"
     # Sheet2 的H列维护说明很长，源文件保存时把数据列和行高一并撑大；
     # 下载表移除说明列后恢复成适合周报阅读的一页宽版式。
@@ -726,10 +736,18 @@ def _copy_sheet(source, destination, title):
     target.auto_filter.ref = source.auto_filter.ref
     if source.print_area:
         target.print_area = source.print_area
-    for key, dimension in source.row_dimensions.items():
-        target.row_dimensions[key] = copy(dimension)
-    for key, dimension in source.column_dimensions.items():
-        target.column_dimensions[key] = copy(dimension)
+    for source_dimensions, target_dimensions in (
+        (source.row_dimensions, target.row_dimensions),
+        (source.column_dimensions, target.column_dimensions),
+    ):
+        for key, dimension in source_dimensions.items():
+            copied = copy(dimension)
+            copied.parent = target
+            copied._style = None
+            if dimension.has_style:
+                for field in ("font", "fill", "border", "alignment", "protection", "number_format"):
+                    setattr(copied, field, copy(getattr(dimension, field)))
+            target_dimensions[key] = copied
     for row in source.iter_rows():
         for cell in row:
             copied = target[cell.coordinate]
