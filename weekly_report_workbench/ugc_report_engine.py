@@ -152,17 +152,9 @@ def _channel_metrics(reg, orders, channel_field, channels, *, exclude_payment_lo
             "reg": int(len(channel_reg)),
             "paid": int(len(new_orders)),
             "new_rev": float(new_orders["订单金额"].sum()),
+            "non_subscription_orders": len(non_subscription),
             "all_rev": float(non_subscription["订单金额"].sum()),
         }
-        uid_column = next((c for c in ("用户ID", "用户id") if c in non_subscription), None)
-        if uid_column is None:
-            output[channel]["paid_user_ids"] = set() if non_subscription.empty else None
-        else:
-            ids = non_subscription[uid_column].fillna("").astype(str).str.strip()
-            output[channel]["paid_user_ids"] = (
-                set(ids.str.replace(r"(?<=\d)\.0+$", "", regex=True))
-                if ids.ne("").all() else None
-            )
     return output
 
 
@@ -332,7 +324,7 @@ def generate_ugc_report(
         metrics[period]["app"]["ASA"]["cost"] = app_costs[period]["ASA"]
         metrics[period]["app"]["自然来源"]["cost"] = None
     wb = load_workbook(TEMPLATE)
-    ws = wb.active
+    ws = wb["Sheet1"]
 
     web_current = metrics["current"]["web"]
     web_prior = metrics["prior"]["web"]
@@ -413,7 +405,8 @@ def generate_ugc_report(
             cell.font = black_font
 
     summary = wb["web&app（新老用户除订阅）总数据表"]
-    missing_ids = False
+    summary["A7"] = "付费订单量"
+    summary["G7"] = "WEB-KOL 与 APP 自然来源的新老用户除订阅订单量之和"
     for column, combined, source_rows in (
         ("B", combined_current, (47, 51, 32)),
         ("C", combined_prior, (46, 50, 31)),
@@ -421,13 +414,10 @@ def generate_ugc_report(
         for row, source_row in zip((3, 4, 6), source_rows):
             summary[f"{column}{row}"] = f"='{ws.title}'!C{source_row}"
         summary[f"{column}5"] = f'=IFERROR({column}3/{column}4,"/")'
-        web_ids = combined["WEB-KOL"]["paid_user_ids"]
-        app_ids = combined["APP-自然来源"]["paid_user_ids"]
-        if web_ids is None or app_ids is None:
-            missing_ids = True
-            summary[f"{column}7"] = "不能填"
-        else:
-            summary[f"{column}7"] = len(web_ids | app_ids)
+        summary[f"{column}7"] = sum(
+            combined[channel]["non_subscription_orders"]
+            for channel in ("WEB-KOL", "APP-自然来源")
+        )
     for row in range(3, 8):
         summary[f"D{row}"] = f'=IFERROR(B{row}/C{row}-1,"/")'
         summary[f"F{row}"] = f'=IFERROR(B{row}/E{row},"/")'
@@ -435,8 +425,6 @@ def generate_ugc_report(
     output = BytesIO()
     wb.save(output)
     warnings = list(cost_warnings) + list(app_cost_warnings)
-    if missing_ids:
-        warnings.append("部分符合除订阅条件的订单缺少用户ID，无法统计对应周的去重付费人数。")
     warnings.append(
         "Web SEM成本取港澳台Google+Bing，Web KOL成本取UGC专项费用；"
         "APP SEM成本取港澳台Google，APP ASA成本取港澳台ASA，"
