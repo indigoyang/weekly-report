@@ -313,7 +313,8 @@ if active_port == "data":
     def clear_global_upload(shared_key, widget_key):
         """同时清除上传控件、共享文件、24小时缓存和依赖的旧报告。"""
         st.session_state.pop(shared_key, None)
-        st.session_state.pop(widget_key, None)
+        version_key = f"{widget_key}_upload_version"
+        st.session_state[version_key] = st.session_state.get(version_key, 0) + 1
         invalidate_web_outputs()
         invalidate_app_outputs()
         st.session_state.pop("ugc_report", None)
@@ -322,9 +323,11 @@ if active_port == "data":
         persist_workspace()
 
     def global_upload(label, description, shared_key, widget_key):
+        # 清空后使用新的控件标识，避免浏览器将旧文件追加到下一次选择。
+        version = st.session_state.get(f"{widget_key}_upload_version", 0)
         files = st.file_uploader(
             f"**{label}**  \n{description}", type=["xlsx", "xlsm", "csv"],
-            accept_multiple_files=True, key=widget_key,
+            accept_multiple_files=True, key=f"{widget_key}_upload_{version}",
         )
         if files:
             st.session_state[shared_key] = list(files)
