@@ -521,8 +521,6 @@ if active_port == "brief":
         )
         if not brief_periods_valid:
             st.error("本期和对比期需要保持相同天数。")
-        if not brief_asa_files:
-            st.info("请在「上传与数据连接」上传覆盖本期和对比期的 ASA 消耗。")
         brief_generate = st.button(
             "✦ 生成周一/周五数据简报",
             type="primary", disabled=not brief_ready,
