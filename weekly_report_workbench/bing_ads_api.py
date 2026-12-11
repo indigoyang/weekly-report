@@ -88,7 +88,7 @@ def _report_request(account_id: int, start: date, end: date) -> dict:
             "Aggregation": "Daily",
             "Columns": [
                 "TimePeriod", "Country", "CampaignName",
-                "Impressions", "Clicks", "Spend", "Ctr",
+                "Impressions", "Clicks", "Spend", "Ctr", "ReturnOnAdSpend",
             ],
             "Scope": {"AccountIds": [account_id]},
             "Time": {
@@ -139,6 +139,8 @@ def _normalize_report(frame: pd.DataFrame, account_id: str) -> pd.DataFrame:
     if missing:
         raise BingAdsAPIError(f"Bing API报表缺少字段：{', '.join(missing)}")
     result = frame[list(aliases)].rename(columns=aliases).copy()
+    if "ReturnOnAdSpend" in frame:
+        result["ReturnOnAdSpend"] = frame["ReturnOnAdSpend"]
     result["Date"] = pd.to_datetime(result["Date"], errors="coerce")
     for column in ("Impressions", "Clicks"):
         result[column] = pd.to_numeric(

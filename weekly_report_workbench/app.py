@@ -442,7 +442,7 @@ if active_port == "brief":
     st.markdown(
         """<header class="topbar"><div class="eyebrow">MONDAY / FRIDAY DATA BRIEF</div>
         <h1>周一/周五数据简报</h1>
-        <p>对比等长的本期与对比期，生成包含 Web SEM、App SEM 及 Google前后台ROI的 Excel。</p>
+        <p>对比等长的本期与对比期，生成包含 Web SEM、App SEM 及 前后台ROI对比的 Excel。</p>
         <div class="steps"><div class="step done"><b>✓</b>数据准备</div>
         <div class="step-line"></div><div class="step on"><b>02</b>选择对比期</div>
         <div class="step-line"></div><div class="step"><b>03</b>生成简报</div></div></header>""",
@@ -459,15 +459,14 @@ if active_port == "brief":
     with brief_main:
         with st.container(border=True, key="brief_period_box"):
             st.markdown('<div class="upload-head"><div><h2>对比时间段</h2><p>两个时间段必须天数相同，不计算MTD。</p></div></div>', unsafe_allow_html=True)
-            current_col, previous_col = st.columns(2)
-            with current_col:
-                st.markdown("**本期**")
-                brief_current_start = st.date_input("本期开始", brief_start_default, key="brief_current_start")
-                brief_current_end = st.date_input("本期结束", brief_end_default, key="brief_current_end")
-            with previous_col:
-                st.markdown("**对比期**")
-                brief_previous_start = st.date_input("对比期开始", brief_previous_start_default, key="brief_previous_start")
-                brief_previous_end = st.date_input("对比期结束", brief_previous_end_default, key="brief_previous_end")
+            label_col, start_col, end_col = st.columns([1, 3, 3], vertical_alignment="bottom")
+            label_col.markdown("**本期**")
+            brief_current_start = start_col.date_input("本期开始", brief_start_default, key="brief_current_start")
+            brief_current_end = end_col.date_input("本期结束", brief_end_default, key="brief_current_end")
+            label_col, start_col, end_col = st.columns([1, 3, 3], vertical_alignment="bottom")
+            label_col.markdown("**对比期**")
+            brief_previous_start = start_col.date_input("对比期开始", brief_previous_start_default, key="brief_previous_start")
+            brief_previous_end = end_col.date_input("对比期结束", brief_previous_end_default, key="brief_previous_end")
 
         brief_reg_files = st.session_state.get("shared_registration_files", [])
         brief_order_files = st.session_state.get("shared_order_files", [])
@@ -515,7 +514,7 @@ if active_port == "brief":
             '<div class="panel"><div class="panel-title">本次输出<span>1个Excel</span></div>'
             '<div class="task"><b>Web SEM分地区</b><span>Sheet 1</span></div>'
             '<div class="task"><b>App SEM</b><span>Sheet 2</span></div>'
-            '<div class="task"><b>Google前后台ROI</b><span>Sheet 3</span></div>'
+            '<div class="task"><b>前后台ROI对比</b><span>Sheet 3</span></div>'
             '<div class="task"><b>MTD</b><span>不生成</span></div></div>',
             unsafe_allow_html=True,
         )
@@ -565,7 +564,7 @@ if active_port == "brief":
                 st.warning(warning)
             st.markdown(
                 f'<div class="download-card"><b>周一/周五数据简报</b><br>'
-                f'<span>Excel · Web SEM分地区 + App SEM + Google前后台ROI · {len(content)/1024:.1f} KB</span></div>',
+                f'<span>Excel · Web SEM分地区 + App SEM + 前后台ROI对比 · {len(content)/1024:.1f} KB</span></div>',
                 unsafe_allow_html=True,
             )
             st.download_button(

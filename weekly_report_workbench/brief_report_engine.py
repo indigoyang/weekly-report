@@ -297,18 +297,59 @@ def _template_campaign_mappings(ws, start_row: int, end_row: int) -> list[tuple[
     return mappings
 
 
+def _bing_campaign_roas(bing, start, end):
+    column = _first_column(bing, (
+        "ReturnOnAdSpend", "广告投资回报率", "Return on ad spend", "ROAS",
+    ))
+    if column is None:
+        return {}
+    period = bing.loc[bing["date"].dt.date.between(start, end)].copy()
+    raw = period[column].astype("string").str.strip()
+    percent = raw.str.endswith(("%", "％"), na=False)
+    roas = pd.to_numeric(raw.str.rstrip("%％").str.replace(",", "", regex=False), errors="coerce")
+    period["roas"] = roas.where(~percent, roas / 100)
+    result = {}
+    for campaign, rows in period.groupby("campaign"):
+        spend = rows["cost"]
+        if spend.sum() > 0 and rows.loc[spend.ne(0), "roas"].notna().all():
+            result[campaign] = float((spend * rows["roas"]).sum() / spend.sum())
+    return result
+
+
 def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: date, end: date):
+    # Refresh campaign mappings in the exported sheet using the existing template layout.
+    ws.title = "前后台ROI对比"
+    for row in (5, 12):
+        for target in (row, row + 1):
+            for col in (1, 8):
+                ws.cell(target, col).value = ws.cell(target + 1, col).value
+        ws.cell(row + 2, 1, "YM-es-search-CV-1125homepage系列")
+        ws.cell(row + 2, 8, "YMEShomepage1")
+    for row in range(18, 23):
+        for col in range(1, 9):
+            source = ws.cell(row + 1, col)
+            target = ws.cell(row, col)
+            target.value = source.value
+            target._style = copy(source._style)
+        ws.row_dimensions[row].height = ws.row_dimensions[row + 1].height
+    for row in (23, 30):
+        for col in range(1, 9):
+            ws.cell(row, col)._style = copy(ws.cell(row - 1, col)._style)
+        ws.cell(row, 1, "YM-ES-search-TCPA-1204-homepage")
+        ws.cell(row, 8, "EShomepage1")
+
     google_campaign = _normalize_google_campaign(google_campaign)
     bing_campaign = bing.rename(columns={"stat_date": "date", "ad_campaign": "campaign"})
     bing_campaign = bing_campaign.assign(
         campaign=bing_campaign["campaign"].fillna("").astype(str).str.strip(),
         conversion_value=0.0,
     )
+    bing_roas = _bing_campaign_roas(bing_campaign, start, end)
     sections = (
         (3, 7, "除订阅", False, google_campaign, "Google"),
         (10, 14, "新用户", True, google_campaign, "Google"),
-        (20, 23, "除订阅", False, bing_campaign, "Bing"),
-        (26, 29, "新用户", True, bing_campaign, "Bing"),
+        (19, 23, "除订阅", False, bing_campaign, "Bing"),
+        (26, 30, "新用户", True, bing_campaign, "Bing"),
     )
     headers = ["广告系列", "后台注册", "后台订单量", "消耗", "后台营收", "后台ROI", "Google前台ROI", "广告单元"]
     source_fields = (None, None)
@@ -333,7 +374,9 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
                 ws.cell(row, 9, values["前台转化价值"])
                 ws.cell(row, 7, f"=IFERROR(I{row}/D{row},0)")
             else:
-                ws.cell(row, 7).value = None
+                cell = ws.cell(row, 7)
+                cell.value = bing_roas.get(values["广告系列"])
+                cell.number_format = "0.00%"
     return source_fields
 
 
@@ -399,15 +442,18 @@ def generate_monday_friday_brief(
         workbook["App-SEM"], app_google, app_asa, app_appsflyer,
         (current_start, current_end), (previous_start, previous_end),
     )
+    roi_sheet = workbook["Google前后台ROI对比"]
     reg_source, order_source = _write_front_back_roi_sheet(
-        workbook["Google前后台ROI对比"],
+        roi_sheet,
         web_reg, web_orders, web_google_campaign, web_bing, current_start, current_end,
     )
-    warnings.append("Bing 消耗数据未提供前台转化价值，Bing 前台 ROI 留空。")
+    if any(roi_sheet.cell(row, 1).value and roi_sheet.cell(row, 7).value is None
+           for row in (20, 21, 22, 23, 27, 28, 29, 30)):
+        warnings.append("部分 Bing 广告系列缺少本期有效的广告投资回报率，前台 ROI 留空。")
     if not reg_source:
-        warnings.append("注册表缺少“末次落地页”字段，Google前后台ROI的后台注册将显示为0。")
+        warnings.append("注册表缺少“末次落地页”字段，前后台ROI对比表的后台注册将显示为0。")
     if not order_source:
-        warnings.append("订单表缺少“末次落地页”字段，Google前后台ROI的后台订单和营收将显示为0。")
+        warnings.append("订单表缺少“末次落地页”字段，前后台ROI对比表的后台订单和营收将显示为0。")
     output = BytesIO()
     workbook.save(output)
     return (
