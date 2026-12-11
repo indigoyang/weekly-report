@@ -224,20 +224,25 @@ def _normalize_google_campaign(frame: pd.DataFrame) -> pd.DataFrame:
     return result[result["date"].notna() & result["campaign"].ne("")].copy()
 
 
-def _source_mask(frame: pd.DataFrame, source_field: str | None, ad_groups: set[str]) -> pd.Series:
+def _source_mask(frame: pd.DataFrame, source_field: str | None, ad_groups: set[str], utm_source: str) -> pd.Series:
     if source_field is None:
         return pd.Series(False, index=frame.index)
     source = frame[source_field].fillna("").astype(str).str.strip().str.casefold()
     accepted = {value.casefold() for value in ad_groups if value}
     if not accepted:
         return pd.Series(False, index=frame.index)
-    pattern = "|".join(re.escape(keyword) for keyword in sorted(accepted))
-    return source.str.contains(pattern, regex=True)
+    # Bing's ES keyword is also the suffix of Google's YMES keyword.
+    pattern = "|".join(
+        r"(?<!ym)eshomepage1" if keyword == "eshomepage1" else re.escape(keyword)
+        for keyword in sorted(accepted)
+    )
+    platform_pattern = rf"(?:^|[?&])utm_source={re.escape(utm_source.casefold())}(?=$|[&#])"
+    return source.str.contains(pattern, regex=True) & source.str.contains(platform_pattern, regex=True)
 
 
 def _campaign_backend_rows(
     reg, orders, google_campaign, campaign_mappings: list[tuple[str, set[str]]],
-    start: date, end: date, new_only: bool,
+    start: date, end: date, new_only: bool, utm_source: str,
 ):
     period_google = google_campaign[google_campaign["date"].dt.date.between(start, end)]
     reg_source = _first_column(reg, ("末次落地页",))
@@ -252,12 +257,12 @@ def _campaign_backend_rows(
         reg_mask = (
             reg["注册时间"].dt.date.between(start, end)
             & reg["__web"]
-            & _source_mask(reg, reg_source, ad_groups)
+            & _source_mask(reg, reg_source, ad_groups, utm_source)
         )
         order_mask = (
             orders["订单生成时间"].dt.date.between(start, end)
             & orders["__web"]
-            & _source_mask(orders, order_source, ad_groups)
+            & _source_mask(orders, order_source, ad_groups, utm_source)
         )
         if "合作渠道" in orders.columns:
             order_mask &= orders["合作渠道"].fillna("").astype(str).str.strip().eq("")
@@ -358,7 +363,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
         first_row = header_row + 1
         mappings = _template_campaign_mappings(ws, first_row, last_row)
         rows, reg_source, order_source = _campaign_backend_rows(
-            reg, orders, performance, mappings, start, end, new_only
+            reg, orders, performance, mappings, start, end, new_only,
+            {"Google": "google_sem", "Bing": "Bing_Ads"}[platform],
         )
         source_fields = (reg_source, order_source)
         ws.cell(header_row, 1, f"{start:%m.%d}-{end:%m.%d}({label})")
