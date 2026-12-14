@@ -8,6 +8,7 @@ import re
 
 import pandas as pd
 from openpyxl import load_workbook
+from openpyxl.comments import Comment
 
 from report_engine import (
     Period,
@@ -28,6 +29,8 @@ from app_report_engine import (
 
 
 ROOT = Path(__file__).resolve().parent
+GOOGLE_KOL_CAMPAIGN = "YM-DG-TW-register-261027"
+
 BRIEF_TEMPLATE = ROOT / "assets" / "数据监控格式.xlsx"
 
 
@@ -249,6 +252,7 @@ def _campaign_backend_rows(
     order_source = _first_column(orders, ("末次落地页",))
     rows = []
     for campaign, ad_groups in campaign_mappings:
+        campaign_source = "KOL" if utm_source == "google_sem" and campaign == GOOGLE_KOL_CAMPAIGN else utm_source
         campaign_google = period_google[
             period_google["campaign"].fillna("").astype(str).str.strip().eq(campaign)
         ]
@@ -257,12 +261,12 @@ def _campaign_backend_rows(
         reg_mask = (
             reg["注册时间"].dt.date.between(start, end)
             & reg["__web"]
-            & _source_mask(reg, reg_source, ad_groups, utm_source)
+            & _source_mask(reg, reg_source, ad_groups, campaign_source)
         )
         order_mask = (
             orders["订单生成时间"].dt.date.between(start, end)
             & orders["__web"]
-            & _source_mask(orders, order_source, ad_groups, utm_source)
+            & _source_mask(orders, order_source, ad_groups, campaign_source)
         )
         if "合作渠道" in orders.columns:
             order_mask &= orders["合作渠道"].fillna("").astype(str).str.strip().eq("")
@@ -342,6 +346,11 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
             ws.cell(row, col)._style = copy(ws.cell(row - 1, col)._style)
         ws.cell(row, 1, "YM-ES-search-TCPA-1204-homepage")
         ws.cell(row, 8, "EShomepage1")
+    for row in (24, 31):
+        for col in range(1, 9):
+            ws.cell(row, col)._style = copy(ws.cell(row - 1, col)._style)
+        ws.cell(row, 1, "YM-ES-search-TCPA-1211-agent")
+        ws.cell(row, 8, "ESagent1")
 
     google_campaign = _normalize_google_campaign(google_campaign)
     bing_campaign = bing.rename(columns={"stat_date": "date", "ad_campaign": "campaign"})
@@ -353,8 +362,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
     sections = (
         (3, 7, "除订阅", False, google_campaign, "Google"),
         (10, 14, "新用户", True, google_campaign, "Google"),
-        (19, 23, "除订阅", False, bing_campaign, "Bing"),
-        (26, 30, "新用户", True, bing_campaign, "Bing"),
+        (19, 24, "除订阅", False, bing_campaign, "Bing"),
+        (26, 31, "新用户", True, bing_campaign, "Bing"),
     )
     headers = ["广告系列", "后台注册", "后台订单量", "消耗", "后台营收", "后台ROI", "Google前台ROI", "广告单元"]
     source_fields = (None, None)
@@ -376,6 +385,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
             ws.cell(row, 5).number_format = '"$"#,##0.00'
             ws.cell(row, 6, f"=IFERROR(E{row}/D{row},0)")
             if platform == "Google":
+                if values["广告系列"] == GOOGLE_KOL_CAMPAIGN:
+                    ws.cell(row, 8).comment = Comment("该 Google 系列按 utm_source=KOL 归因。", "周报工作台")
                 ws.cell(header_row, 9, "Google前台转化价值")
                 ws.cell(row, 9, values["前台转化价值"])
                 ws.cell(row, 7, f"=IFERROR(I{row}/D{row},0)")
@@ -454,7 +465,7 @@ def generate_monday_friday_brief(
         web_reg, web_orders, web_google_campaign, web_bing, current_start, current_end,
     )
     if any(roi_sheet.cell(row, 1).value and roi_sheet.cell(row, 7).value is None
-           for row in (20, 21, 22, 23, 27, 28, 29, 30)):
+           for row in (*range(20, 25), *range(27, 32))):
         warnings.append("部分 Bing 广告系列缺少本期有效的广告投资回报率，前台 ROI 留空。")
     if not reg_source:
         warnings.append("注册表缺少“末次落地页”字段，前后台ROI对比表的后台注册将显示为0。")
