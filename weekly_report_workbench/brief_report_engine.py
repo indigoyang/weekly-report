@@ -29,7 +29,7 @@ from app_report_engine import (
 
 
 ROOT = Path(__file__).resolve().parent
-GOOGLE_KOL_CAMPAIGN = "YM-DG-TW-register-261027"
+GOOGLE_YOUTUBE_CAMPAIGN = "YM-DG-TW-register-261027"
 
 BRIEF_TEMPLATE = ROOT / "assets" / "数据监控格式.xlsx"
 
@@ -252,7 +252,7 @@ def _campaign_backend_rows(
     order_source = _first_column(orders, ("末次落地页",))
     rows = []
     for campaign, ad_groups in campaign_mappings:
-        campaign_source = "KOL" if utm_source == "google_sem" and campaign == GOOGLE_KOL_CAMPAIGN else utm_source
+        campaign_source = "Youtube" if utm_source == "google_sem" and campaign == GOOGLE_YOUTUBE_CAMPAIGN else utm_source
         campaign_google = period_google[
             period_google["campaign"].fillna("").astype(str).str.strip().eq(campaign)
         ]
@@ -385,8 +385,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
             ws.cell(row, 5).number_format = '"$"#,##0.00'
             ws.cell(row, 6, f"=IFERROR(E{row}/D{row},0)")
             if platform == "Google":
-                if values["广告系列"] == GOOGLE_KOL_CAMPAIGN:
-                    ws.cell(row, 8).comment = Comment("该 Google 系列按 utm_source=KOL 归因。", "周报工作台")
+                if values["广告系列"] == GOOGLE_YOUTUBE_CAMPAIGN:
+                    ws.cell(row, 8).comment = Comment("该 Google 系列按 utm_source=Youtube 归因。", "周报工作台")
                 ws.cell(header_row, 9, "Google前台转化价值")
                 ws.cell(row, 9, values["前台转化价值"])
                 ws.cell(row, 7, f"=IFERROR(I{row}/D{row},0)")
