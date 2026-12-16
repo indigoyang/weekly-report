@@ -103,12 +103,17 @@ BING_REGION_MAP = {
 # ============== 其他国家拆分 ==============
 # 主表只保留三个核心地区；以下六个国家单独进入“其他国家-本周”。
 OTHER_COUNTRY_EXCLUSIONS = {'美国', '印度', '中国香港', '中国澳门', '中国台湾'}
-OTHER_COUNTRIES = ['印度尼西亚', '日本', '墨西哥', '阿联酋', '马来西亚', '巴西']
+OTHER_COUNTRIES = ['西班牙', '墨西哥', '阿根廷', '智利', '哥伦比亚', '秘鲁']
 
 # 订单/注册表使用中文国家名，Google大多使用中文，Bing使用英文。
 # 未配置的中文国家仍会展示注册/订单/营收，并尝试用相同中文名匹配Google；
 # Bing消耗只有配置了英文映射后才能合并。
 OTHER_COUNTRY_AD_MAP = {
+    '秘鲁': (['秘鲁', 'Peru'], ['Peru', '秘鲁']),
+    '哥伦比亚': (['哥伦比亚', 'Colombia'], ['Colombia', '哥伦比亚']),
+    '智利': (['智利', 'Chile'], ['Chile', '智利']),
+    '阿根廷': (['阿根廷', 'Argentina'], ['Argentina', '阿根廷']),
+    '西班牙': (['西班牙', 'Spain'], ['Spain', '西班牙']),
     '印度尼西亚': (['印度尼西亚'], ['Indonesia']),
     '日本': (['日本'], ['Japan']),
     '墨西哥': (['墨西哥'], ['Mexico']),
@@ -660,7 +665,7 @@ def extend_region_template(wb):
 
 def fill_other_countries_sheet(wb, dates, country_data):
     """新增横向国家拆分表：第一行为国家，下面为12项末次归因指标。"""
-    sheet_name = '其他国家-本周'
+    sheet_name = '西语地区-本周'
     if sheet_name in wb.sheetnames:
         del wb[sheet_name]
     ws = wb.create_sheet(sheet_name)
@@ -697,14 +702,29 @@ def fill_other_countries_sheet(wb, dates, country_data):
             cell.border = border
             cell.alignment = center
 
+    total_col = len(country_data) + 2
+    total = get_column_letter(total_col)
+    last_country = get_column_letter(total_col - 1)
+    for row in range(1, len(METRICS) + 2):
+        ws.cell(row, total_col)._style = copy(ws.cell(row, total_col - 1)._style)
+    ws.cell(1, total_col, '总计')
+    summed_rows = (2, 7, 8, 9, 10, 11)
+    for row in summed_rows:
+        ws.cell(row, total_col, f'=SUM(B{row}:{last_country}{row})')
+    for row, (numerator, denominator) in {
+        3: (11, 2), 4: (8, 7), 5: (7, 2), 6: (9, 2), 12: (8, 11), 13: (10, 11),
+    }.items():
+        ws.cell(row, total_col, f'=IFERROR({total}{numerator}/{total}{denominator},0)')
+    ws.column_dimensions[total].width = 15
+
     ws.freeze_panes = 'B2'
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(country_data) + 1)}{len(METRICS) + 1}"
+    ws.auto_filter.ref = f"A1:{total}{len(METRICS) + 1}"
     ws.column_dimensions['A'].width = 22
     for col in range(2, len(country_data) + 2):
         ws.column_dimensions[get_column_letter(col)].width = 15
     ws.sheet_view.showGridLines = False
     ws.oddHeader.center.text = (
-        f"SEM其他国家本周数据 "
+        f"SEM西语地区本周数据 "
         f"{dates['this_week_start']:%Y-%m-%d} ~ {dates['this_week_end']:%Y-%m-%d}"
     )
     return wb
