@@ -316,7 +316,7 @@ def _bing_campaign_roas(bing, start, end):
     raw = period[column].astype("string").str.strip()
     percent = raw.str.endswith(("%", "％"), na=False)
     roas = pd.to_numeric(raw.str.rstrip("%％").str.replace(",", "", regex=False), errors="coerce")
-    period["roas"] = roas.where(~percent, roas / 100)
+    period["roas"] = roas.astype(float).where(~percent, roas / 100)
     result = {}
     for campaign, rows in period.groupby("campaign"):
         spend = rows["cost"]
@@ -334,6 +334,11 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
                 ws.cell(target, col).value = ws.cell(target + 1, col).value
         ws.cell(row + 2, 1, "YM-es-search-CV-1125homepage系列")
         ws.cell(row + 2, 8, "YMEShomepage1")
+        tools_row = row + 3
+        for col in range(1, 9):
+            ws.cell(tools_row, col)._style = copy(ws.cell(tools_row - 1, col)._style)
+        ws.cell(tools_row, 1).value = "YM-CN-search-CT-tail-1218tools系列"
+        ws.cell(tools_row, 8).value = "HKtools1、HKtools2"
     for row in range(18, 23):
         for col in range(1, 9):
             source = ws.cell(row + 1, col)
@@ -349,8 +354,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
     for row in (24, 31):
         for col in range(1, 9):
             ws.cell(row, col)._style = copy(ws.cell(row - 1, col)._style)
-        ws.cell(row, 1, "YM-ES-search-TCPA-1211-agent")
-        ws.cell(row, 8, "ESagent1")
+        ws.cell(row, 1, "YM-WW-search-TCPA-1218-tools")
+        ws.cell(row, 8, "Globaltools1")
 
     google_campaign = _normalize_google_campaign(google_campaign)
     bing_campaign = bing.rename(columns={"stat_date": "date", "ad_campaign": "campaign"})
@@ -360,8 +365,8 @@ def _write_front_back_roi_sheet(ws, reg, orders, google_campaign, bing, start: d
     )
     bing_roas = _bing_campaign_roas(bing_campaign, start, end)
     sections = (
-        (3, 7, "除订阅", False, google_campaign, "Google"),
-        (10, 14, "新用户", True, google_campaign, "Google"),
+        (3, 8, "除订阅", False, google_campaign, "Google"),
+        (10, 15, "新用户", True, google_campaign, "Google"),
         (19, 24, "除订阅", False, bing_campaign, "Bing"),
         (26, 31, "新用户", True, bing_campaign, "Bing"),
     )
