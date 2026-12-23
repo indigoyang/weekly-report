@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 TEMPLATE = ROOT / "assets" / "UGC数据监控.xlsx"
 RULES_FILE = ROOT / "config" / "report_rules.json"
 TRADITIONAL = {"中国香港", "香港", "中国澳门", "澳门", "中国台湾", "台湾", "港澳台"}
+UGC_REGIONS = TRADITIONAL | {"马来西亚", "馬來西亞", "马来", "MALAYSIA", "MY", "MYS"}
 TRADITIONAL_COST_VALUES = {
     "中国香港", "香港", "HONG KONG", "HONG KONG SAR", "HK", "HKG",
     "中国澳门", "澳门", "MACAU", "MACAO", "MACAU SAR", "MACAO SAR", "MO", "MAC",
@@ -242,8 +243,8 @@ def _build_metrics(web_reg, web_orders, app_reg, app_orders, start, end):
     }.items():
         period_web_reg = _range(web_reg, period_start, period_end)
         period_web_orders = _range(web_orders, period_start, period_end)
-        region_web_reg = period_web_reg[period_web_reg["__region"].isin(TRADITIONAL)]
-        region_web_orders = period_web_orders[period_web_orders["__region"].isin(TRADITIONAL)]
+        region_web_reg = period_web_reg[period_web_reg["__region"].str.upper().isin(UGC_REGIONS)]
+        region_web_orders = period_web_orders[period_web_orders["__region"].str.upper().isin(UGC_REGIONS)]
         web = _channel_metrics(
             region_web_reg[_is_web(region_web_reg["注册端口"])],
             region_web_orders[_is_web(region_web_orders["支付端口"])],
@@ -251,8 +252,8 @@ def _build_metrics(web_reg, web_orders, app_reg, app_orders, start, end):
         )
         period_app_reg = _range(app_reg, period_start, period_end)
         period_app_orders = _range(app_orders, period_start, period_end)
-        region_app_reg = period_app_reg[period_app_reg["__region"].isin(TRADITIONAL)]
-        region_app_orders = period_app_orders[period_app_orders["__region"].isin(TRADITIONAL)]
+        region_app_reg = period_app_reg[period_app_reg["__region"].str.upper().isin(UGC_REGIONS)]
+        region_app_orders = period_app_orders[period_app_orders["__region"].str.upper().isin(UGC_REGIONS)]
         app = _channel_metrics(
             region_app_reg[_is_app(region_app_reg["注册端口"])],
             region_app_orders[_is_app(region_app_orders["支付端口"])],
@@ -405,14 +406,16 @@ def generate_ugc_report(
             cell.font = black_font
 
     summary = wb["web&app（新老用户除订阅）总数据表"]
+    summary["A1"] = "APP&WEB（港澳台+马来西亚）"
     summary["A7"] = "付费订单量"
     summary["G7"] = "WEB-KOL 与 APP 自然来源的新老用户除订阅订单量之和"
-    for column, combined, source_rows in (
-        ("B", combined_current, (47, 51, 32)),
-        ("C", combined_prior, (46, 50, 31)),
+    for column, combined in (
+        ("B", combined_current),
+        ("C", combined_prior),
     ):
-        for row, source_row in zip((3, 4, 6), source_rows):
-            summary[f"{column}{row}"] = f"='{ws.title}'!C{source_row}"
+        total = combined["APP&WEB-总计"]
+        for row, metric in ((3, "all_rev"), (4, "cost"), (6, "reg")):
+            summary[f"{column}{row}"] = total[metric]
         summary[f"{column}5"] = f'=IFERROR({column}3/{column}4,"/")'
         summary[f"{column}7"] = sum(
             combined[channel]["non_subscription_orders"]
@@ -422,13 +425,15 @@ def generate_ugc_report(
         summary[f"D{row}"] = f'=IFERROR(B{row}/C{row}-1,"/")'
         summary[f"F{row}"] = f'=IFERROR(B{row}/E{row},"/")'
 
+    # 汇总表独立输出，实际值已直接写入，不再依赖明细工作表。
+    wb.remove(ws)
+    wb.active = 0
     output = BytesIO()
     wb.save(output)
     warnings = list(cost_warnings) + list(app_cost_warnings)
     warnings.append(
-        "Web SEM成本取港澳台Google+Bing，Web KOL成本取UGC专项费用；"
-        "APP SEM成本取港澳台Google，APP ASA成本取港澳台ASA，"
-        "APP自然来源成本与ROI保留为“/”。"
+        "收入、注册和付费订单统计港澳台及马来西亚；成本取本周和上周填写的UGC专项费用。"
+        "请填写覆盖上述地区的UGC专项费用。"
     )
     filename = f"UGC数据监控_{start:%Y%m%d}-{end:%Y%m%d}.xlsx"
     return filename, output.getvalue(), warnings
