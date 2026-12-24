@@ -260,7 +260,10 @@ def prepare_app_costs(
     meta["roi_group"] = meta["region"].map(_roi_group)
 
     asa["date"] = pd.to_datetime(asa["date"], errors="coerce")
-    asa["cost"] = pd.to_numeric(asa["cost"], errors="coerce").fillna(0.0)
+    # ASA CSV exports include a dollar sign and may include thousands separators.
+    asa_cost = asa["cost"].astype("string").str.strip()
+    asa_cost = asa_cost.str.replace("$", "", regex=False).str.replace(",", "", regex=False)
+    asa["cost"] = pd.to_numeric(asa_cost, errors="coerce").fillna(0.0)
     asa["region_group"] = (
         asa["region"].fillna("").astype(str).str.strip().map(
             lambda value: GOOGLE_REGION_MAP.get(value, GOOGLE_REGION_MAP.get(value.lower(), "其他"))
